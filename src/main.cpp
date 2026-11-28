@@ -30,6 +30,7 @@ namespace OW {int RunSkillModeScopeSelfTest();}
 #include <string>
 
 #include "Memory/Memory.h"        // ::mem   (global DMA instance)
+#include "Memory/TransportBenchmark.hpp"
 #include "Memory/KeyState.hpp"    // host keyboard/mouse state via DMA
 #include "Memory/DeviceRecovery.hpp"
 #include "Game/AbilityIcons.hpp"  // ability icon lookup table
@@ -423,6 +424,37 @@ static int RunConfigCheckCli()
     return 0;
 }
 
+static int RunTransportBenchCli(int iterations)
+{
+    std::printf("[BENCH] Read-only DMA transport benchmark starting (iterations=%d).\n", iterations);
+    if (!mem.LoadDmaDeviceConfig()) {
+        std::fprintf(stderr, "[BENCH] Failed to load DMA device config.\n");
+        return 2;
+    }
+    if (!mem.InitDma(false, false)) {
+        std::fprintf(stderr, "[BENCH] DMA device initialization failed; verify hardware/config.\n");
+        return 3;
+    }
+    uint64_t probeBase = 0;
+    size_t probeSpan = 512 * 1024;
+    if (mem.AttachToProcess("Overwatch.exe", false)) {
+        probeBase = mem.GetBaseDaddy("Overwatch.exe");
+        const size_t imageSize = mem.GetBaseSize("Overwatch.exe");
+        if (imageSize >= 4096)
+            probeSpan = (std::min)(imageSize, size_t{ 512 * 1024 });
+        std::printf("[BENCH] Attached to Overwatch.exe base=0x%llX span=%zuB.\n",
+            static_cast<unsigned long long>(probeBase), probeSpan);
+    } else {
+        std::fprintf(stderr, "[BENCH] Overwatch.exe not attached; cannot calibrate virtual process scatter.\n");
+        mem.CloseDma();
+        return 4;
+    }
+    const auto matrix = V2::Memory::RunTransportBenchmark(mem, probeBase, static_cast<size_t>(iterations), probeSpan);
+    V2::Memory::PrintTransportCapabilityMatrix(matrix);
+    mem.CloseDma();
+    return matrix.ok ? 0 : 5;
+}
+
 // =============================================================================
 // Main
 // =============================================================================
@@ -450,7 +482,7 @@ int main(int argc, char** argv)
     for (int index = 1; index < argc; ++index) {
         const std::string argument = argv[index] ? argv[index] : "";
         if (argument == "--help" || argument == "-h") {
-            std::printf("Usage: UNDMA_V2 [--config-check] [--test-server]\n"
+            std::printf("Usage: UNDMA_V2 [--config-check] [--transport-bench] [--bench-iterations 4..200] [--test-server]\n"
                         "       [--test-server-port 1..65535] [--test-server-cors] [--box-perf-mode]\n       [--run-seconds 1..1800] [--reconnect-after 1..1799] [--canvas-only]\n       [--profile auto|cn|world|nexon] [--capture-screen] [--aim-diagnostics]\n");
             return 0;
         }
@@ -466,14 +498,14 @@ int main(int argc, char** argv)
             V2::Profiles::requestedProfile.store(selected);
             continue;
         }
-        if (argument == "--test-server-port" || argument == "--run-seconds" || argument == "--reconnect-after") {
+        if (argument == "--test-server-port" || argument == "--run-seconds" || argument == "--reconnect-after" || argument == "--bench-iterations") {
             if (++index >= argc) {
                 std::fprintf(stderr, "[FATAL] %s requires a value.\n", argument.c_str());
                 return 1;
             }
             continue;
         }
-        if (argument == "--config-check" || argument == "--test-server" ||
+        if (argument == "--config-check" || argument == "--transport-bench" || argument == "--test-server" ||
             argument == "--test-server-cors" || argument == "--box-perf-mode" || argument == "--canvas-only" || argument == "--launcher-stdio" || argument == "--capture-screen" || argument == "--aim-diagnostics")
             continue;
 #ifdef UNLEASHED_SELF_TESTS
@@ -511,6 +543,17 @@ int main(int argc, char** argv)
 #endif
     if (HasCommandLineFlag(argc, argv, "--config-check"))
         return RunConfigCheckCli();
+    if (HasCommandLineFlag(argc, argv, "--transport-bench")) {
+        int benchIterations = 24;
+        if (HasCommandLineFlag(argc, argv, "--bench-iterations")) {
+            if (!TryGetCommandLineInt(argc, argv, "--bench-iterations", benchIterations) ||
+                benchIterations < 4 || benchIterations > 200) {
+                std::fprintf(stderr, "[FATAL] Invalid --bench-iterations. Expected 4..200.\n");
+                return 1;
+            }
+        }
+        return RunTransportBenchCli(benchIterations);
+    }
     const bool testServerRequested = HasCommandLineFlag(argc, argv, "--test-server");
     const bool testServerCorsRequested = HasCommandLineFlag(argc, argv, "--test-server-cors");
     const bool boxPerfModeRequested = HasCommandLineFlag(argc, argv, "--box-perf-mode");

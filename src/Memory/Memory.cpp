@@ -26,6 +26,7 @@ namespace {
 
 	std::mutex g_runtimeLibraryMutex;
 	std::mutex g_fixCr3Mutex;
+	thread_local const Memory* t_drainedLifecycleMemory = nullptr;
 
     VMM_HANDLE InitializeVmm(DWORD argc, LPSTR* args)
     {
@@ -549,6 +550,7 @@ bool Memory::InitDma(DmaDeviceType deviceType, bool memMap, bool debug)
 	}
 	DMA_INITIALIZED = true;
 	m_sessionAccess.Open();
+	m_admission.Open(true);
 	LOG("[INFO] DMA subsystem initialized: source=%s static=%d; target attachment remains separate.\n",
         GetDeviceTypeName(m_deviceType), IsStaticSource());
 	return true;
@@ -708,14 +710,14 @@ void Memory::DetachProcess()
 /*  Close DMA                                                          */
 /* ------------------------------------------------------------------ */
 
-void Memory::CloseDma()
+bool Memory::IsCurrentThreadInDrainedLifecycle() const noexcept
 {
-	std::lock_guard<std::mutex> lifecycleLock(m_sessionLifecycleMutex);
+	return t_drainedLifecycleMemory == this;
+}
+
+void Memory::CloseDmaDrainedLocked()
+{
 	DMA_INITIALIZED.store(false, std::memory_order_release);
-	{
-        RuntimeTrace::SdkSpan activity(RuntimeTrace::SdkPhase::SessionDrain);
-        m_sessionAccess.CloseAndDrain();activity.Result(true);
-    }
 	std::lock_guard<std::mutex> lock(g_fixCr3Mutex);
 	DetachProcess();
 	{
@@ -731,6 +733,85 @@ void Memory::CloseDma()
 	m_cr3PluginsInitialized = false;
 	m_processLayout = {};
 	m_systemEprocess = m_systemCreated = 0;
+}
+
+void Memory::CloseDma()
+{
+	if (IsCurrentThreadInDrainedLifecycle())
+	{
+		CloseDmaDrainedLocked();
+		return;
+	}
+	std::lock_guard<std::mutex> lifecycleLock(m_sessionLifecycleMutex);
+	DMA_INITIALIZED.store(false, std::memory_order_release);
+	// Close BOTH session and admission gates BEFORE waiting on any active lease/ticket,
+	// so no caller can observe admissionOpen==true while CloseDma is draining.
+	m_sessionAccess.CloseAdmission();
+	m_admission.CloseAdmission();
+	m_admission.WaitDrained();
+	{
+        RuntimeTrace::SdkSpan activity(RuntimeTrace::SdkPhase::SessionDrain);
+        m_sessionAccess.WaitDrained();activity.Result(true);
+    }
+	CloseDmaDrainedLocked();
+}
+
+bool Memory::ExecuteDrainedLifecycle(const char* reason,
+	const std::function<void()>& onClear,
+	const std::function<bool()>& onAction,
+	bool reopenAfter)
+{
+	if (IsCurrentThreadInDrainedLifecycle())
+		return false;
+	std::lock_guard<std::mutex> lifecycleLock(m_sessionLifecycleMutex);
+	// Phase 1: Close both admission gates first, then drain all active tickets and leases.
+	m_sessionAccess.CloseAdmission();
+	m_admission.CloseAdmission();
+	m_admission.WaitDrained();
+	m_sessionAccess.WaitDrained();
+	m_admission.BumpEpochLockedOrDrained();
+
+	struct ReopenGuard {
+		Memory* self;
+		bool reopen;
+		~ReopenGuard() {
+			if (reopen && self->DMA_INITIALIZED.load(std::memory_order_acquire) && self->vHandle != nullptr) {
+				self->m_sessionAccess.Open();
+				self->m_admission.Open(false);
+			}
+		}
+	} reopenGuard{ this, reopenAfter };
+
+	struct DrainedScope {
+		const Memory* prev;
+		explicit DrainedScope(const Memory* self) noexcept : prev(t_drainedLifecycleMemory) {
+			t_drainedLifecycleMemory = self;
+		}
+		~DrainedScope() noexcept {
+			t_drainedLifecycleMemory = prev;
+		}
+	} drainedScope{ this };
+
+	// Phase 2: Clear all scatter handles and caller-owned transient caches while drained.
+	{
+		std::lock_guard<std::mutex> scatterLock(m_scatterMutex);
+		m_scatterHandles.clear();
+	}
+	if (onClear)
+		onClear();
+
+	// Phase 3: Run exclusive lifecycle action (Refresh/FixCr3/Close).
+	bool ok = true;
+	const auto start = std::chrono::steady_clock::now();
+	if (onAction)
+		ok = onAction();
+
+	LOG("[INFO] Drained DMA lifecycle: reason=%s ok=%d epoch=%llu elapsed_ms=%.3f\n",
+		reason ? reason : "unspecified",
+		ok ? 1 : 0,
+		static_cast<unsigned long long>(m_admission.Epoch()),
+		std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+	return ok;
 }
 
 bool Memory::ReadProcessLifetime(uint64_t address, ProcessLifetime::Sample& sample) const
@@ -768,22 +849,34 @@ bool Memory::InitializeProcessMonitor()
 	return true;
 }
 
-bool Memory::RefreshProcessMetadata(const char* reason) const
+bool Memory::RefreshProcessMetadataDrainedLocked(const char* reason) const
 {
-	auto session = AcquireSession();
-	if (!session || !vHandle || m_cancelPending.load(std::memory_order_acquire))
+	if (!vHandle || m_cancelPending.load(std::memory_order_acquire))
 		return false;
 	const auto start = std::chrono::steady_clock::now();
 	const bool ok = VMMDLL_ConfigSet(vHandle, VMMDLL_OPT_REFRESH_ALL, 1) != FALSE;
-	LOG("[INFO] Process metadata refresh: reason=%s ok=%d elapsed_ms=%.3f\n", reason, ok,
+	LOG("[INFO] Process metadata refresh: reason=%s ok=%d elapsed_ms=%.3f\n",
+		reason ? reason : "unspecified", ok,
 		std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
 	return ok;
+}
+
+bool Memory::RefreshProcessMetadata(const char* reason) const
+{
+	if (IsCurrentThreadInDrainedLifecycle())
+		return RefreshProcessMetadataDrainedLocked(reason);
+	auto session = AcquireSession();
+	if (!session)
+		return false;
+	return RefreshProcessMetadataDrainedLocked(reason);
 }
 
 bool Memory::CheckSessionHealth() const
 {
 	auto session = AcquireSession();
-	if (!session || !vHandle || m_cancelPending.load(std::memory_order_acquire))
+	V2::Memory::DmaAdmissionController::ScopedContext scope(V2::Memory::DmaReadClass::Control);
+	auto admission = AcquireAdmission();
+	if (!session || !admission || !vHandle || m_cancelPending.load(std::memory_order_acquire))
 		return false;
 	if (!VMMDLL_ConfigSet(vHandle, VMMDLL_OPT_REFRESH_FREQ_MEM_PARTIAL, 1) ||
 		!VMMDLL_ConfigSet(vHandle, VMMDLL_OPT_REFRESH_FREQ_TLB_PARTIAL, 1))
@@ -795,7 +888,9 @@ bool Memory::CheckSessionHealth() const
 bool Memory::CheckAttachedProcessAlive() const
 {
 	auto session = AcquireSession();
-	if (!session || !vHandle || m_cancelPending.load(std::memory_order_acquire))
+	V2::Memory::DmaAdmissionController::ScopedContext scope(V2::Memory::DmaReadClass::Control);
+	auto admission = AcquireAdmission();
+	if (!session || !admission || !vHandle || m_cancelPending.load(std::memory_order_acquire))
 		return false;
 	std::lock_guard<std::recursive_mutex> processLock(m_processInfoMutex);
 	ProcessLifetime::Sample sample;
@@ -806,7 +901,9 @@ bool Memory::CheckAttachedProcessAlive() const
 bool Memory::CheckAttachedImageReadable() const
 {
 	auto session = AcquireSession();
-	if (!session || !vHandle || m_cancelPending.load(std::memory_order_acquire))
+	V2::Memory::DmaAdmissionController::ScopedContext scope(V2::Memory::DmaReadClass::Control);
+	auto admission = AcquireAdmission();
+	if (!session || !admission || !vHandle || m_cancelPending.load(std::memory_order_acquire))
 		return false;
 	uint64_t base = 0;
 	DWORD pid = 0;
@@ -1136,8 +1233,17 @@ size_t Memory::GetBaseSize(std::string module_name)
 
 bool Memory::FixCr3()
 {
+	if (IsCurrentThreadInDrainedLifecycle())
+		return FixCr3DrainedLocked();
 	auto session = AcquireSession();
-	if (!session || !vHandle)
+	if (!session)
+		return false;
+	return FixCr3DrainedLocked();
+}
+
+bool Memory::FixCr3DrainedLocked()
+{
+	if (!vHandle)
 		return false;
 	std::lock_guard<std::recursive_mutex> processLock(m_processInfoMutex);
 	std::lock_guard<std::mutex> lock(g_fixCr3Mutex);
@@ -1444,8 +1550,9 @@ static constexpr DWORD VMM_READ_FLAGS =
 bool Memory::Read(uintptr_t address, void* buffer, size_t size) const
 {
 	auto session = AcquireSession();
+	auto admission = AcquireAdmission();
 	const auto start = std::chrono::steady_clock::now();
-	if (!session || !vHandle || !buffer || !size || size > MAXDWORD ||
+	if (!session || !admission || !vHandle || !buffer || !size || size > MAXDWORD ||
 		m_cancelPending.load(std::memory_order_acquire))
 	{
 		Diagnostics::RecordDmaRead(false, std::chrono::steady_clock::duration::zero());
@@ -1475,8 +1582,9 @@ bool Memory::Read(uintptr_t address, void* buffer, size_t size) const
 bool Memory::ReadFreshExact(uintptr_t address, void* buffer, size_t size) const
 {
 	auto session = AcquireSession();
+	auto admission = AcquireAdmission();
 	const auto start = std::chrono::steady_clock::now();
-	if (!session || !vHandle || !buffer || !size || size > MAXDWORD ||
+	if (!session || !admission || !vHandle || !buffer || !size || size > MAXDWORD ||
 		m_cancelPending.load(std::memory_order_acquire))
 		return false;
 	DWORD actual = 0;
@@ -1492,8 +1600,9 @@ bool Memory::ReadFreshExact(uintptr_t address, void* buffer, size_t size) const
 bool Memory::Read(uintptr_t address, void* buffer, size_t size, int pid) const
 {
 	auto session = AcquireSession();
+	auto admission = AcquireAdmission();
 	const auto start = std::chrono::steady_clock::now();
-	if (!session || !vHandle || !buffer || !size || size > MAXDWORD ||
+	if (!session || !admission || !vHandle || !buffer || !size || size > MAXDWORD ||
 		m_cancelPending.load(std::memory_order_acquire))
 	{
 		Diagnostics::RecordDmaRead(false, std::chrono::steady_clock::duration::zero());
@@ -1569,7 +1678,8 @@ bool Memory::Write(uintptr_t address, const void* buffer, size_t size, int pid) 
 bool Memory::PrefetchPages(const std::vector<uint64_t>& pageAddresses, int pid) const
 {
 	auto session = AcquireSession();
-	if (!session || !vHandle || m_cancelPending.load(std::memory_order_acquire))
+	auto admission = AcquireAdmission();
+	if (!session || !admission || !vHandle || m_cancelPending.load(std::memory_order_acquire))
 		return false;
 	if (pageAddresses.empty())
 		return true;
@@ -1670,7 +1780,8 @@ bool Memory::AddScatterReadRequest(VMMDLL_SCATTER_HANDLE handle,uint64_t address
 bool Memory::ExecuteReadScatter(VMMDLL_SCATTER_HANDLE handle,int pid)
 {
     auto session=AcquireSession();
-    if(!session || !handle || m_cancelPending.load(std::memory_order_acquire)) {
+    auto admission=AcquireAdmission();
+    if(!session || !admission || !handle || m_cancelPending.load(std::memory_order_acquire)) {
         Diagnostics::RecordDmaRead(false,std::chrono::steady_clock::duration::zero());return false;
     }
     auto state=FindScatterHandle(handle);if(!state)return false;
@@ -1695,6 +1806,28 @@ bool Memory::ExecuteReadScatter(VMMDLL_SCATTER_HANDLE handle,int pid)
     }();
     Diagnostics::RecordDmaRead(executeOk && clearOk,std::chrono::steady_clock::now()-start);
     return executeOk && clearOk;
+}
+
+bool Memory::ClearScatterHandle(VMMDLL_SCATTER_HANDLE handle, int pid)
+{
+    // VMMDLL_Scatter_Clear does zero DMA I/O (only releases SDK-queued local buffer pointers).
+    // Allow clearing even when m_cancelPending is true so callers can safely release stack
+    // pointers before unwinding; session lease + scatter handle table protect handle lifetime.
+    auto session = AcquireSession();
+    if (!session || !vHandle || !handle)
+        return false;
+    auto state = FindScatterHandle(handle);
+    if (!state)
+        return false;
+    std::lock_guard<std::mutex> callLock(state->mutex);
+    if (!state->native)
+        return false;
+    if (pid == 0)
+        pid = m_currentPid.load(std::memory_order_acquire);
+    RuntimeTrace::SdkSpan activity(RuntimeTrace::SdkPhase::ScatterClear, reinterpret_cast<uint64_t>(handle));
+    const bool ok = VMMDLL_Scatter_Clear(state->native, pid, VMMDLL_FLAG_NOCACHE) != FALSE;
+    activity.Result(ok);
+    return ok;
 }
 
 /* ------------------------------------------------------------------ */
