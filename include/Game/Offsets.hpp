@@ -3,8 +3,9 @@
 #include <atomic>
 #include <cstdint>
 #include "Game/Cn155284.hpp"
+#include "Game/Cn155905.hpp"
 
-// Current builds: World 155284, CN 155284N, Nexon 155284KB.
+// Current builds: World 155905, CN 155905N, Nexon 155905KB.
 // Evidence: 03_DOWNP/202611060630, Pure 1106 Profile and forum 516727 p394.
 
 namespace OW {
@@ -111,6 +112,8 @@ namespace OW {
             uint32_t typeItemTransform = 0;
             uint32_t typeItemTransformAlt = 0;
             ContextMapMode contextMap = ContextMapMode::Plain;
+            uint64_t playerControllerViewDirectionOffset = 0x1260;
+            uint64_t playerControllerActionOffset = 0x121C;
         };
 
         // =========================================================================
@@ -377,7 +380,7 @@ namespace OW {
         };
 
         inline constexpr RuntimeOffsetProfile kCnRuntimeProfile{
-            .name = "CN 2.25.1.0.155284N",
+            .name = "CN 2.26.0.0.155905N",
             .componentTransform = ComponentTransformMode::Cn155284,
             .typeTeam = 0x20,
             .typePlayerController = 0x42,
@@ -385,15 +388,15 @@ namespace OW {
             .typeLink = 0x33,
             .typeHealth = 0x3A,
             .typeHeroId = 0x53,
-            .Address_entity_base = Cn155284::entityRoot,
-            .InputMouseScaleX_RVA = Cn155284::mouseScaleX,
-            .InputMouseScaleY_RVA = Cn155284::mouseScaleY,
-            .GameResolutionWidth_RVA = 0x5396570,
-            .GameResolutionHeight_RVA = 0x53965E0,
+            .Address_entity_base = Cn155905::entityRoot,
+            .InputMouseScaleX_RVA = Cn155905::mouseScaleX,
+            .InputMouseScaleY_RVA = Cn155905::mouseScaleY,
+            .GameResolutionWidth_RVA = 0x53DA250,
+            .GameResolutionHeight_RVA = 0x53DA2C0,
             .VisibilityValueOffset = 0x98,
-            .Address_viewmatrix_base = Cn155284::viewRoot,
-            .offset_viewmatrix_xor_key = Cn155284::pointerXor,
-            .offset_viewmatrix_xor_key2 = Cn155284::pointerAdd,
+            .Address_viewmatrix_base = Cn155905::viewRoot,
+            .offset_viewmatrix_xor_key = Cn155905::pointerXor,
+            .offset_viewmatrix_xor_key2 = Cn155905::pointerAdd,
             .VM_P1 = 0x20,
             .VM_P2 = 0x48,
             .VM_ViewProjectionParent = 0x6D0,
@@ -401,23 +404,25 @@ namespace OW {
             .VM_ViewProjectionMatrix = 0xC0,
             .VM_ViewMatrix = 0x140,
             .VM_ProjMatrix = 0xB0,
-            .GlobalAdmin_RVA = Cn155284::globalAdmin,
+            .GlobalAdmin_RVA = Cn155905::globalAdmin,
             .singletonListMode = SingletonListMode::Cn155284,
             .viewMatrixMode = ViewMatrixMode::EncryptedChainXorAdd,
             .typeSkill = 0x36,
-            .componentKeyByteRva = Cn155284::keyByteA,
+            .componentKeyByteRva = Cn155905::keyByteA,
             .pooledHealth = true,
-            .componentKeySecondByteRva = Cn155284::keyByteB,
-            .registryLockRva = Cn155284::entityLock,
-            .imageTimestamp = Cn155284::timestamp,
-            .imageSize = Cn155284::imageSize,
+            .componentKeySecondByteRva = Cn155905::keyByteB,
+            .registryLockRva = Cn155905::entityLock,
+            .imageTimestamp = Cn155905::timestamp,
+            .imageSize = Cn155905::imageSize,
             .typeItemTransform = 4,
             .typeItemTransformAlt = 0x2A,
             .contextMap = ContextMapMode::Protected155284,
+            .playerControllerViewDirectionOffset = Cn155905::playerControllerViewDirectionOffset,
+            .playerControllerActionOffset = Cn155905::playerControllerActionOffset,
         };
 
         inline constexpr RuntimeOffsetProfile kWorld155284RuntimeProfile{
-            .name = "World 2.25.1.0.155284",
+            .name = "World 2.26.0.0.155905",
             .componentTransform = ComponentTransformMode::World155284,
             .typeTeam = 0x20,
             .typePlayerController = 0x42,
@@ -425,58 +430,61 @@ namespace OW {
             .typeLink = 0x33,
             .typeHealth = 0x3A,
             .typeHeroId = 0x53,
-            .Address_entity_base = 0x3A4E998,
-            .InputMouseScaleX_RVA = 0x3884C0C,
-            .InputMouseScaleY_RVA = 0x3884C24,
-            .GameResolutionWidth_RVA = 0x4175E40,
-            .GameResolutionHeight_RVA = 0x4175EB0,
+            .Address_entity_base = 0x3B93B78,
+            .InputMouseScaleX_RVA = 0x39C6E5C,
+            .InputMouseScaleY_RVA = 0x39C6E74,
+            .GameResolutionWidth_RVA = 0x42C3AF0,
+            .GameResolutionHeight_RVA = 0x42C3B60,
             .VisibilityValueOffset = 0x98,
-            .Address_viewmatrix_base = 0x39E60D8,
-            .offset_viewmatrix_xor_key = 0xCA296338AF46F0EEULL,
-            .offset_viewmatrix_xor_key2 = 0xDD551D50F1E53C4BULL,
+            .Address_viewmatrix_base = 0x3B29C28,
+            .offset_viewmatrix_xor_key = 0x813D9206E904AFCFULL,
+            .offset_viewmatrix_xor_key2 = 0x11FA21D4B4D99959ULL,
             .VM_P1 = 0x20,
             .VM_P2 = 0x48,
             .VM_ViewMatrix = 0x140,
             .VM_ProjMatrix = 0xB0,
-            .GlobalAdmin_RVA = 0x3BB7E10,
+            .GlobalAdmin_RVA = 0x3CFDC00,
             .singletonListMode = SingletonListMode::World155284,
             .viewMatrixMode = ViewMatrixMode::EncryptedChain,
             .viewMatrixChain = ViewMatrixChainMode::CameraProjectionShort,
             .typeSkill = 0x36,
-            .componentKeyRootRva = 0x3BB1F98,
-            .componentKeyByteRva = 0x387E182,
-            .componentKeyOffset = 0x2C,
-            .clientGameRva = 0x3BB20A0,
+            .componentKeyRootRva = 0x3CF7D98,
+            .componentKeyByteRva = 0x39C0AF0,
+            .componentKeyOffset = 0x127,
+            .clientGameRva = 0x3CF7E90,
             .capacityBoundRegistry = true,
             .pooledHealth = true,
-            .visibilityClearMask = 0x80,
-            .registryLockRva = 0x419B3D0,
-            .imageTimestamp = 0x6AEBEABB,
-            .imageSize = 0x4876000,
+            .visibilityClearMask = 0x10000000ULL,
+            .registryLockRva = 0x42E90E0,
+            .imageTimestamp = 0x6B07F0D0,
+            .imageSize = 0x49C7000,
             .typeItemTransform = 4,
             .typeItemTransformAlt = 0x2A,
             .contextMap = ContextMapMode::World155284,
+            .playerControllerViewDirectionOffset = 0x1230,
+            .playerControllerActionOffset = 0x11EC,
         };
 
-        // 155284KB shares the protected transforms and table layout with 155284N.
+        // 155905KB shares the protected transform family and table layout with CN 155905N.
         inline constexpr RuntimeOffsetProfile kNexon155284RuntimeProfile = [] {
             auto profile = kCnRuntimeProfile;
-            profile.name = "Nexon 2.25.1.0.155284KB";
-            profile.Address_entity_base = 0x3F37FF8;
-            profile.InputMouseScaleX_RVA = 0x3D6DBCC;
-            profile.InputMouseScaleY_RVA = 0x3D6DBE4;
-            profile.GameResolutionWidth_RVA = 0x465B4B0;
-            profile.GameResolutionHeight_RVA = 0x465B520;
-            profile.Address_viewmatrix_base = 0x3ECF728;
-            profile.GlobalAdmin_RVA = 0x409D740;
-            profile.componentKeyByteRva = 0x3D67455;
-            profile.componentKeySecondByteRva = 0x3D67961;
-            profile.registryLockRva = 0x4680860;
-            profile.imageTimestamp = 0x6AEBEA26;
-            profile.imageSize = 0x4D6B000;
-            // Independently checked in Nexon D0/D4/D8 native getters, not
-            // inferred from the shared component transform (2026-11-16).
+            profile.name = "Nexon 2.26.0.0.155905KB";
+            profile.Address_entity_base = 0x3F741F8;
+            profile.InputMouseScaleX_RVA = 0x3DA6DFC;
+            profile.InputMouseScaleY_RVA = 0x3DA6E14;
+            profile.GameResolutionWidth_RVA = 0x46A0190;
+            profile.GameResolutionHeight_RVA = 0x46A0200;
+            profile.Address_viewmatrix_base = 0x3F0A2A8;
+            profile.GlobalAdmin_RVA = 0x40DA580;
+            profile.componentKeyByteRva = 0x3DA0555;
+            profile.componentKeySecondByteRva = 0x3DA0A61;
+            profile.registryLockRva = 0x46C55A0;
+            profile.imageTimestamp = 0x6B07EF9B;
+            profile.imageSize = 0x4DB4000;
+            // Independently verified statically and live (51/51 D0/D4/D8) on Nexon 155905KB.
             profile.contextMap = ContextMapMode::Protected155284;
+            profile.playerControllerViewDirectionOffset = 0x1230; // Nexon 155905KB (verified live +0x1230).
+            profile.playerControllerActionOffset = 0x11EC; // Nexon 155905KB (verified live +0x11EC).
             return profile;
         }();
 

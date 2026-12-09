@@ -1196,7 +1196,7 @@ void entity_thread() {
                         sizeof(item.rotation),
                         item.rotationBytes);
                 }
-                if(cached.angle)extraRequest(item,cached.angle+OW::kPlayerControllerViewDirectionOffset,
+                if(cached.angle)extraRequest(item,cached.angle+OW::PlayerControllerViewDirectionOffset(),
                     &item.viewDirection,sizeof(item.viewDirection),item.viewDirectionBytes);
                 auto skeletonOwner = cacheIt->second->entity;
                 cached.ApplyBases(skeletonOwner);

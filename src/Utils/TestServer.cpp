@@ -295,12 +295,12 @@ void AppendEnemyAngleProbeJson(std::ostringstream& out, uint64_t enemyAngleBase)
     out << ",\"view_direction_address\":";
     AppendHexOrNull(
         out,
-        enemyAngleBase ? enemyAngleBase + OW::kPlayerControllerViewDirectionOffset : 0);
+        enemyAngleBase ? enemyAngleBase + OW::PlayerControllerViewDirectionOffset() : 0);
 
     OW::Vector3 viewDirection{};
     if (enemyAngleBase && OW::SDK)
         viewDirection = OW::SDK->RPM<OW::Vector3>(
-            enemyAngleBase + OW::kPlayerControllerViewDirectionOffset);
+            enemyAngleBase + OW::PlayerControllerViewDirectionOffset());
 
     const float length = std::sqrt(
         viewDirection.X * viewDirection.X +
